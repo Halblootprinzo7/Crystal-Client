@@ -5,7 +5,7 @@ Alle Module liegen in Meteor in der Kategorie **Crystal**.
 
 ## Download
 
-**[crystal-addon-1.2.1.jar herunterladen](https://github.com/Halblootprinzo7/Crystal-Client/raw/main/crystal-addon-1.2.1.jar)**
+**[crystal-addon-1.3.0.jar herunterladen](https://github.com/Halblootprinzo7/Crystal-Client/raw/main/crystal-addon-1.3.0.jar)**
 
 Voraussetzungen:
 
@@ -17,7 +17,7 @@ Voraussetzungen:
 ## Installation
 
 1. Fabric Loader für Minecraft 1.21.11 installieren.
-2. Meteor Client und `crystal-addon-1.2.1.jar` in den Ordner `mods` legen.
+2. Meteor Client und `crystal-addon-1.3.0.jar` in den Ordner `mods` legen.
 3. Spiel starten und Meteor mit der rechten Shift-Taste öffnen. Die Module stehen in der Kategorie **Crystal**.
 
 Am besten nur einen Crystal- bzw. Anchor-Optimizer (z. B. ClientSideCrystals, AnchorOptimizer) gleichzeitig verwenden. Mehrere davon können sich gegenseitig stören.
@@ -59,6 +59,7 @@ Am besten nur einen Crystal- bzw. Anchor-Optimizer (z. B. ClientSideCrystals, An
 | **Target Info** | Zeigt, ob das Ziel frei, umbaut, im Hole, getrappt oder burrowed ist. |
 | **Fight Stats** | Zählt Schaden, Pops und Dauer eines Kampfes. |
 | **Pop Counter** | Zählt die Totem-Pops jedes Spielers. |
+| **Ore Speed** | Zeigt unter dem Fadenkreuz, wie lange das angeschaute Erz mit dem Item in deiner Hand braucht (Effizienz, Eile usw. eingerechnet), und rot, wenn es damit nichts droppt. Dazu: Erze in der letzten Minute und insgesamt. Mit `only-ores` aus für jeden Block. |
 | **Tier Spoof** | Zeigt in TierTagger einen beliebigen Tier auf deinem eigenen Namensschild. Nur lokal, sonst sieht es niemand. |
 | **Crystal Info (HUD)** | HUD-Element: Ziel, Crystal-Schaden, Totems und eingehender Schaden. |
 
