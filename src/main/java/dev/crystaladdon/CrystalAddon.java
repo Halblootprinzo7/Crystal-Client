@@ -11,6 +11,7 @@ import dev.crystaladdon.modules.DoubleTap;
 import dev.crystaladdon.modules.FightStats;
 import dev.crystaladdon.modules.HotbarRefill;
 import dev.crystaladdon.modules.InventoryTotem;
+import dev.crystaladdon.modules.OreSpeed;
 import dev.crystaladdon.modules.PopCounter;
 import dev.crystaladdon.modules.PopWindow;
 import dev.crystaladdon.modules.SchematicBuilder;
@@ -57,6 +58,7 @@ public class CrystalAddon extends MeteorAddon {
       register(new HotbarRefill());
       register(new FightStats());
       register(new PopCounter());
+      register(new OreSpeed());
       register(new SchematicBuilder());
       register(new TierSpoof());
       Hud.get().register(CrystalInfoHud.INFO);
