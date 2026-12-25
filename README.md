@@ -59,7 +59,6 @@ Am besten nur einen Crystal- bzw. Anchor-Optimizer (z. B. ClientSideCrystals, An
 | **Target Info** | Zeigt, ob das Ziel frei, umbaut, im Hole, getrappt oder burrowed ist. |
 | **Fight Stats** | Zählt Schaden, Pops und Dauer eines Kampfes. |
 | **Pop Counter** | Zählt die Totem-Pops jedes Spielers. |
-| **Ore Speed** | Zeigt unter dem Fadenkreuz, wie lange das angeschaute Erz mit dem Item in deiner Hand braucht (Effizienz, Eile usw. eingerechnet), und rot, wenn es damit nichts droppt. Dazu: Erze in der letzten Minute und insgesamt. Mit `only-ores` aus für jeden Block. |
 | **Tier Spoof** | Zeigt in TierTagger einen beliebigen Tier auf deinem eigenen Namensschild. Nur lokal, sonst sieht es niemand. |
 | **Crystal Info (HUD)** | HUD-Element: Ziel, Crystal-Schaden, Totems und eingehender Schaden. |
 
@@ -67,7 +66,17 @@ Am besten nur einen Crystal- bzw. Anchor-Optimizer (z. B. ClientSideCrystals, An
 
 | Modul | Was es macht |
 |---|---|
-| **Schematic Builder** | Baut eine Litematica-Schematic an der Position deiner Litematica-Platzierung. **Automatic**: sucht den nächsten Block selbst und dreht sich dorthin. **Crosshair**: halbautomatischer Printer – dreht nie und setzt nur, was dein Fadenkreuz trifft. Nur auf echte Blockflächen (kein Air-Place) und nur mit der Ausrichtung, die die Schematic will. Nimmt den richtigen Block selbst aus der Hotbar. Bis 15 Blöcke pro Sekunde. Dazu Materialliste und Pause im Kampf. |
+| **Schematic Builder** | Baut eine Litematica-Schematic an der Position deiner Litematica-Platzierung, auch wenn sie dort **gedreht oder gespiegelt** ist. **Automatic**: sucht den nächsten Block selbst und dreht sich dorthin. **Crosshair**: halbautomatischer Printer – dreht nie und setzt nur, was dein Fadenkreuz trifft. Nur auf echte Blockflächen (kein Air-Place) und nur mit der Ausrichtung, die die Schematic will. Nimmt den richtigen Block selbst aus der Hotbar. Bis 15 Blöcke pro Sekunde. Zeigt den **Fortschritt in Prozent** und markiert **falsche Blöcke rot**. Auch große Schematics ruckeln nicht. Dazu Materialliste und Pause im Kampf. |
+| **Hole Digger** | Hebt ein Loch automatisch aus, das du vorher in der Welt markierst. Eckig oder rund, bis 64 × 64 Blöcke groß und 128 tief. Gräbt Schicht für Schicht von oben, nimmt das schnellste Werkzeug aus der Hotbar und läuft selbst zum nächsten Block. Blöcke neben Lava, Kisten und zu harte Blöcke bleiben stehen. Hört auf, bevor dein Werkzeug kaputtgeht. |
+
+**So benutzt du den Hole Digger:**
+
+1. Modul einschalten, einen Block anschauen und **K** drücken: erste Ecke.
+2. Zur gegenüberliegenden Ecke schauen und wieder **K** drücken. Die Vorschau zeigt das Loch und die Anzahl der Blöcke.
+3. Tiefe ändern: **K** gedrückt halten und das Mausrad drehen.
+4. **J** startet das Graben, noch einmal **J** stoppt es.
+
+Tasten, Form, Tiefe und Sicherheit stellst du in den Einstellungen ein. Drückst du selbst eine Lauf- oder Maustaste, hast du Vorrang. Am Ende stehst du unten im Loch, nimm also Leitern oder Blöcke zum Hochkommen mit.
 
 ### Stealth
 

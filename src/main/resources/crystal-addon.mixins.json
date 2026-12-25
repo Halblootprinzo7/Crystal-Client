@@ -6,6 +6,7 @@
   "client": [
     "EssentialRenderLayerFactoryMixin",
     "HandledScreenAccessor",
+    "InteractionManagerAccessor",
     "RenderLayerInvoker",
     "BlockItemInvoker",
     "MinecraftClientAccessor",
