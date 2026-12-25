@@ -1,6 +1,7 @@
 package dev.crystaladdon.mixin;
 
 import dev.crystaladdon.modules.AutoCrystal;
+import dev.crystaladdon.modules.HoleDigger;
 import dev.crystaladdon.utils.ClickGate;
 import dev.crystaladdon.utils.HotbarSwap;
 import dev.crystaladdon.utils.TurnProgress;
@@ -170,6 +171,19 @@ public abstract class OwnClickMixin {
             manager.method_2925();
          }
 
+         ci.cancel();
+      }
+   }
+
+   // The Hole Digger mines through the same call this makes (updateBlockBreakingProgress), on the block its own look is
+   // on. Run as well, vanilla would find your attack button up and cancel that block again every tick.
+   @Inject(
+      method = {"method_1590"},
+      at = {@At("HEAD")},
+      cancellable = true
+   )
+   private void crystal$leaveMiningToDigger(boolean breaking, CallbackInfo ci) {
+      if (HoleDigger.holdsMining()) {
          ci.cancel();
       }
    }

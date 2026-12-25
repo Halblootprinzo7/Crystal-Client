@@ -237,6 +237,23 @@ public final class LitematicaPlacement {
       }
    }
 
+   static Schematic.Turn parseTurn(String rotation, String mirror) {
+      class_2470 turned = switch (rotation) {
+         case "NONE" -> class_2470.field_11467;
+         case "CLOCKWISE_90" -> class_2470.field_11463;
+         case "CLOCKWISE_180" -> class_2470.field_11464;
+         case "COUNTERCLOCKWISE_90" -> class_2470.field_11465;
+         default -> null;
+      };
+      class_2415 mirrored = switch (mirror) {
+         case "NONE" -> class_2415.field_11302;
+         case "LEFT_RIGHT" -> class_2415.field_11300;
+         case "FRONT_BACK" -> class_2415.field_11301;
+         default -> null;
+      };
+      return turned == null || mirrored == null ? null : new Schematic.Turn(mirrored, turned);
+   }
+
    private static class_2338 readPos(JsonElement element) {
       if (element != null && element.isJsonArray()) {
          JsonArray array = element.getAsJsonArray();
@@ -412,17 +429,22 @@ public final class LitematicaPlacement {
          this(origin, rotation, mirror, enabled, "", LitematicaPlacement.Source.AnyFile, Map.of());
       }
 
-      public boolean isPlain() {
-         if ("NONE".equals(this.rotation) && "NONE".equals(this.mirror)) {
+      // Null when this version of Litematica names a rotation or mirror the addon does not know.
+      public Schematic.Turn turn() {
+         return parseTurn(this.rotation, this.mirror);
+      }
+
+      public boolean turnsKnown() {
+         if (this.turn() == null) {
+            return false;
+         } else {
             for (LitematicaPlacement.SubRegion region : this.subRegions.values()) {
-               if (region.enabled() && !region.isPlain()) {
+               if (region.enabled() && region.turn() == null) {
                   return false;
                }
             }
 
             return true;
-         } else {
-            return false;
          }
       }
 
@@ -434,7 +456,7 @@ public final class LitematicaPlacement {
          Map<String, Schematic.RegionOverride> overrides = new LinkedHashMap<>();
 
          for (LitematicaPlacement.SubRegion region : this.subRegions.values()) {
-            overrides.put(region.name(), new Schematic.RegionOverride(region.pos(), region.enabled()));
+            overrides.put(region.name(), new Schematic.RegionOverride(region.pos(), region.enabled(), region.turn()));
          }
 
          return overrides;
@@ -456,8 +478,8 @@ public final class LitematicaPlacement {
    }
 
    public record SubRegion(String name, class_2338 pos, String rotation, String mirror, boolean enabled) {
-      public boolean isPlain() {
-         return "NONE".equals(this.rotation) && "NONE".equals(this.mirror);
+      public Schematic.Turn turn() {
+         return parseTurn(this.rotation, this.mirror);
       }
    }
 }

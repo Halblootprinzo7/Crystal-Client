@@ -14,6 +14,8 @@ import dev.crystaladdon.utils.Schematic;
 import dev.crystaladdon.utils.TurnProgress;
 import dev.crystaladdon.utils.VanillaClick;
 import dev.crystaladdon.utils.VanillaLimits;
+import dev.crystaladdon.utils.WorkSafety;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -31,8 +33,6 @@ import meteordevelopment.meteorclient.renderer.ShapeMode;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.settings.ProvidedStringSetting.Builder;
-import meteordevelopment.meteorclient.systems.friends.Friends;
-import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.utils.misc.Keybind;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
@@ -42,7 +42,6 @@ import meteordevelopment.meteorclient.utils.render.color.SettingColor;
 import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import meteordevelopment.orbit.EventHandler;
 import net.minecraft.class_1268;
-import net.minecraft.class_1657;
 import net.minecraft.class_1747;
 import net.minecraft.class_1750;
 import net.minecraft.class_1792;
@@ -339,6 +338,34 @@ public class SchematicBuilder extends CrystalModule {
                .visible(this.renderNext::get))
             .build()
       );
+   private final Setting<Boolean> renderWrong = this.sgRender
+      .add(
+         new meteordevelopment.meteorclient.settings.BoolSetting.Builder()
+            .name("render-wrong-blocks")
+            .description(
+               "Mark the blocks within 48 blocks of you that do not match the schematic: something else is in the way, or the right block faces the wrong way. The builder does not break them - take them away and it fills the spot."
+            )
+            .defaultValue(true)
+            .build()
+      );
+   private final Setting<SettingColor> wrongSideColor = this.sgRender
+      .add(
+         new meteordevelopment.meteorclient.settings.ColorSetting.Builder()
+            .name("wrong-side-color")
+            .description("Side colour of blocks that do not match.")
+            .defaultValue(new SettingColor(255, 70, 70, 40))
+            .visible(this.renderWrong::get)
+            .build()
+      );
+   private final Setting<SettingColor> wrongLineColor = this.sgRender
+      .add(
+         new meteordevelopment.meteorclient.settings.ColorSetting.Builder()
+            .name("wrong-line-color")
+            .description("Line colour of blocks that do not match.")
+            .defaultValue(new SettingColor(255, 70, 70, 220))
+            .visible(this.renderWrong::get)
+            .build()
+      );
    private final Setting<ShapeMode> shapeMode = this.sgRender
       .add(
          ((meteordevelopment.meteorclient.settings.EnumSetting.Builder)((meteordevelopment.meteorclient.settings.EnumSetting.Builder)((meteordevelopment.meteorclient.settings.EnumSetting.Builder)new meteordevelopment.meteorclient.settings.EnumSetting.Builder()
@@ -374,11 +401,16 @@ public class SchematicBuilder extends CrystalModule {
    private Schematic loaded;
    private Schematic building;
    private class_2338 anchor;
-   // Crosshair mode: the schematic by world position, so the block under your crosshair is looked up the moment you
-   // look at it instead of waiting for the next rescan to put it on the list.
-   private Map<class_2338, Schematic.Entry> byWorld;
-   private Schematic byWorldFor;
-   private class_2338 byWorldAt;
+   // The schematic by world position. Crosshair mode looks up the block under your crosshair the moment you look at it,
+   // and every rescan looks up only the blocks in reach instead of walking through the whole schematic.
+   private final Long2ObjectOpenHashMap<Schematic.Entry> byWorld = new Long2ObjectOpenHashMap<>();
+   // The count over the whole schematic, spread over ticks: a big one checked in a single tick makes the game stutter.
+   private static final int COUNT_PER_TICK = 10000;
+   private SchematicBuilder.Count count;
+   private static final int WRONG_SHOWN = 512;
+   private static final double WRONG_RANGE = 48.0;
+   private List<class_2338> wrongBlocks = List.of();
+   private int reportedQuarter;
    private LitematicaPlacement.Placement anchoredPlacement;
    private int followTimer;
    private final List<Schematic.Entry> pending = new ArrayList<>();
@@ -392,7 +424,7 @@ public class SchematicBuilder extends CrystalModule {
    private String missingReport;
    private SchematicBuilder.Tally tally = new SchematicBuilder.Tally();
    private String lastScan;
-   private final List<Schematic.Entry> remaining = new ArrayList<>();
+   private List<Schematic.Entry> remaining = new ArrayList<>();
    private int idleTicks;
    private String lastStallReason;
    private class_2338 scanStand;
@@ -443,9 +475,9 @@ public class SchematicBuilder extends CrystalModule {
                return false;
             }
 
-            if (!placement.isPlain()) {
+            if (!placement.turnsKnown()) {
                this.error(
-                  "That placement or one of its regions is rotated (%s) or mirrored (%s), which this builder does not apply.",
+                  "That placement or one of its regions has a rotation (%s) or mirror (%s) this builder does not know.",
                   new Object[]{placement.rotation(), placement.mirror()}
                );
                this.toggle();
@@ -468,7 +500,7 @@ public class SchematicBuilder extends CrystalModule {
             return false;
       }
 
-      Schematic result = placement == null ? this.loaded : this.loaded.withRegionOverrides(placement.regionOverrides());
+      Schematic result = placement == null ? this.loaded : this.loaded.placed(placement.turn(), placement.regionOverrides());
       if (result.blockCount() == 0) {
          this.error("Nothing to build: every region of that placement is switched off in Litematica.", new Object[0]);
          this.toggle();
@@ -477,6 +509,7 @@ public class SchematicBuilder extends CrystalModule {
          this.anchor = resolved;
          this.anchoredPlacement = placement;
          this.building = result;
+         this.indexByPosition();
          this.followTimer = 20;
          this.pending.clear();
          this.pendingIndex = 0;
@@ -484,6 +517,10 @@ public class SchematicBuilder extends CrystalModule {
          this.dropJob();
          if (placement != null && (Boolean)this.chatProgress.get()) {
             String name = placement.name().isEmpty() ? "" : " \"" + placement.name() + "\"";
+            if (!placement.turn().isNone()) {
+               name = name + " (rotation " + placement.rotation() + ", mirror " + placement.mirror() + ")";
+            }
+
             this.info(
                "Using Litematica's placement%s at %d %d %d%s.",
                new Object[]{
@@ -587,14 +624,19 @@ public class SchematicBuilder extends CrystalModule {
       this.anchor = null;
       this.anchoredPlacement = null;
       this.building = null;
+      this.byWorld.clear();
+      this.count = null;
+      this.wrongBlocks = List.of();
+      this.reportedQuarter = -1;
       this.pending.clear();
-      this.remaining.clear();
+      this.remaining = new ArrayList<>();
       this.failedClicks.clear();
       this.stackOnto.clear();
       this.wrongSide.clear();
       this.outOfView.clear();
       this.scanStand = null;
       this.scanLook = null;
+      this.lastScan = null;
       this.inReach = 0;
       this.dropJob();
       this.nextCost = Double.NaN;
@@ -677,7 +719,7 @@ public class SchematicBuilder extends CrystalModule {
                         } else {
                            this.rescan();
                            this.rescanTimer = (Integer)this.rescanInterval.get();
-                           if ((Boolean)this.debug.get()) {
+                           if ((Boolean)this.debug.get() && this.lastScan != null) {
                               this.info(
                                  "Scan: %s | origin %d %d %d",
                                  new Object[]{this.lastScan, this.anchor.method_10263(), this.anchor.method_10264(), this.anchor.method_10260()}
@@ -685,6 +727,7 @@ public class SchematicBuilder extends CrystalModule {
                            }
                         }
 
+                        this.continueCount();
                         if (this.ticks < this.holdUntil) {
                            this.idleTicks = 0;
                         } else if (InventoryGuard.offhandInFlight()) {
@@ -701,6 +744,9 @@ public class SchematicBuilder extends CrystalModule {
                                  this.idleTicks = 0;
                               } else if (this.attemptsSinceScan > 0) {
                                  this.rescanTimer = 0;
+                              } else if (this.lastScan == null) {
+                                 // The first count over the whole schematic is still running.
+                                 this.idleTicks = 0;
                               } else if (this.tally.complete()) {
                                  if ((Boolean)this.chatProgress.get() && this.placedThisSession > 0) {
                                     this.info("Schematic complete: %d blocks placed%s.", new Object[]{this.placedThisSession, this.tally.leftOutSummary()});
@@ -756,31 +802,7 @@ public class SchematicBuilder extends CrystalModule {
    }
 
    private String safetyReason() {
-      if ((Boolean)this.pauseInCombat.get()) {
-         AutoCrystal autoCrystal = (AutoCrystal)Modules.get().get(AutoCrystal.class);
-         if (autoCrystal != null && autoCrystal.getTarget() != null) {
-            return "in combat";
-         }
-      }
-
-      double health = (Double)this.pauseHealth.get();
-      if (health > 0.0 && this.mc.field_1724.method_6032() + this.mc.field_1724.method_6067() < health) {
-         return "low health";
-      } else {
-         double playerRange = (Double)this.pausePlayerRange.get();
-         if (playerRange > 0.0) {
-            for (class_1657 player : this.mc.field_1687.method_18456()) {
-               if (player != this.mc.field_1724
-                  && !player.method_7325()
-                  && !Friends.get().isFriend(player)
-                  && player.method_5858(this.mc.field_1724) <= playerRange * playerRange) {
-                  return player.method_5477().getString() + " nearby";
-               }
-            }
-         }
-
-         return null;
-      }
+      return WorkSafety.reason((Boolean)this.pauseInCombat.get(), (Double)this.pauseHealth.get(), (Double)this.pausePlayerRange.get());
    }
 
    private void explainStall() {
@@ -979,7 +1001,6 @@ public class SchematicBuilder extends CrystalModule {
 
    private void rescan() {
       this.pending.clear();
-      this.remaining.clear();
       this.stackOnto.clear();
       this.outOfView.clear();
       this.pendingIndex = 0;
@@ -994,9 +1015,46 @@ public class SchematicBuilder extends CrystalModule {
 
       this.scanStand = stand;
       class_243 eyes = this.mc.field_1724.method_33571();
-      double reachSq = this.reach() * this.reach();
-      SchematicBuilder.Tally counts = new SchematicBuilder.Tally();
-      Map<class_1792, Integer> missing = new HashMap<>();
+      double reach = this.reach();
+      SchematicBuilder.Stock stock = this.stock();
+
+      for (class_2338 cell : class_2338.method_10094(
+         class_3532.method_15357(eyes.field_1352 - reach),
+         class_3532.method_15357(eyes.field_1351 - reach),
+         class_3532.method_15357(eyes.field_1350 - reach),
+         class_3532.method_15357(eyes.field_1352 + reach),
+         class_3532.method_15357(eyes.field_1351 + reach),
+         class_3532.method_15357(eyes.field_1350 + reach)
+      )) {
+         Schematic.Entry entry = this.byWorld.get(cell.method_10063());
+         if (entry != null && !(eyes.method_1025(class_243.method_24953(cell)) > reach * reach)) {
+            class_2680 current = this.mc.field_1687.method_8320(cell);
+            if (this.standing(current, entry.state(), stock) == SchematicBuilder.Standing.LEFT) {
+               class_2338 world = cell.method_10062();
+               boolean stacking = Schematic.needsMore(current, entry.state());
+               if (stacking) {
+                  this.stackOnto.add(world);
+               }
+
+               this.inReach++;
+               if (this.failedClicks.getOrDefault(world, 0) < 2 && (stacking || BlockUtils.canPlaceBlock(world, true, entry.state().method_26204()))) {
+                  if (!cellInView(world)) {
+                     this.outOfView.add(world);
+                  } else {
+                     this.pending.add(entry);
+                  }
+               }
+            }
+         }
+      }
+
+      this.sortWork(eyes);
+      if (this.count == null) {
+         this.count = new SchematicBuilder.Count(stock);
+      }
+   }
+
+   private SchematicBuilder.Stock stock() {
       Set<class_1792> inHotbar = new HashSet<>();
       Set<class_1792> inBackpack = new HashSet<>();
       boolean hotbarRoom = (Integer)this.buildSlot.get() > 0;
@@ -1016,70 +1074,100 @@ public class SchematicBuilder extends CrystalModule {
          inHotbar.add(this.mc.field_1724.method_6079().method_7909());
       }
 
-      for (Schematic.Entry entry : this.building.entries()) {
-         class_2680 target = entry.state();
-         if (!Schematic.isSecondHalf(target)) {
-            class_2338 world = this.anchor.method_10081(entry.offset());
-            class_2680 current = this.mc.field_1687.method_8320(world);
-            if (this.matches(current, target)) {
-               counts.done++;
+      return new SchematicBuilder.Stock(inHotbar, inBackpack, hotbarRoom);
+   }
+
+   private SchematicBuilder.Standing standing(class_2680 current, class_2680 target, SchematicBuilder.Stock stock) {
+      if (this.matches(current, target)) {
+         return SchematicBuilder.Standing.DONE;
+      } else {
+         if (!Schematic.needsMore(current, target)) {
+            if (current.method_26204() == target.method_26204()) {
+               return SchematicBuilder.Standing.WRONG_STATE;
+            }
+
+            if (!current.method_45474()) {
+               return SchematicBuilder.Standing.OCCUPIED;
+            }
+         }
+
+         if (!placeable(target)) {
+            return SchematicBuilder.Standing.NO_ITEM;
+         } else {
+            class_1792 item = target.method_26204().method_8389();
+            if (stock.inHotbar().contains(item)) {
+               return SchematicBuilder.Standing.LEFT;
+            } else if (stock.inBackpack().contains(item)) {
+               return stock.hotbarRoom() ? SchematicBuilder.Standing.LEFT : SchematicBuilder.Standing.NO_SLOT;
             } else {
-               boolean stacking = Schematic.needsMore(current, target);
-               if (!stacking) {
-                  if (current.method_26204() == target.method_26204()) {
-                     counts.wrongState++;
-                     continue;
-                  }
+               return (Boolean)this.onlyWhatIHave.get() ? SchematicBuilder.Standing.MISSING_ITEM : SchematicBuilder.Standing.LEFT;
+            }
+         }
+      }
+   }
 
-                  if (!current.method_45474()) {
-                     counts.occupied++;
-                     continue;
-                  }
-               }
+   // One tick's share of the count. What the module says is left, done or missing changes only once a count is through.
+   private void continueCount() {
+      SchematicBuilder.Count running = this.count;
+      if (running != null) {
+         List<Schematic.Entry> entries = this.building.entries();
+         int end = Math.min(entries.size(), running.next + COUNT_PER_TICK);
+         class_243 eyes = this.mc.field_1724.method_33571();
 
-               if (!placeable(target)) {
-                  counts.noItem++;
-               } else {
-                  class_1792 item = target.method_26204().method_8389();
-                  if (!inHotbar.contains(item)) {
-                     if (inBackpack.contains(item)) {
-                        if (!hotbarRoom) {
-                           counts.noSlot++;
-                           continue;
-                        }
-                     } else {
-                        missing.merge(item, 1, Integer::sum);
-                        if ((Boolean)this.onlyWhatIHave.get()) {
-                           counts.missingItem++;
-                           continue;
-                        }
-                     }
-                  }
+         for (; running.next < end; running.next++) {
+            Schematic.Entry entry = entries.get(running.next);
+            if (!Schematic.isSecondHalf(entry.state())) {
+               this.countOne(running, entry, eyes);
+            }
+         }
 
-                  this.remaining.add(entry);
-                  if (stacking) {
-                     this.stackOnto.add(world);
-                  }
+         if (running.next >= entries.size()) {
+            this.count = null;
+            this.finishCount(running);
+         }
+      }
+   }
 
-                  if (!(eyes.method_1025(class_243.method_24953(world)) > reachSq)) {
-                     this.inReach++;
-                     if (this.failedClicks.getOrDefault(world, 0) < 2 && (stacking || BlockUtils.canPlaceBlock(world, true, target.method_26204()))) {
-                        if (!cellInView(world)) {
-                           this.outOfView.add(world);
-                        } else {
-                           this.pending.add(entry);
-                        }
-                     }
-                  }
-               }
+   private void countOne(SchematicBuilder.Count running, Schematic.Entry entry, class_243 eyes) {
+      class_2338 world = this.anchor.method_10081(entry.offset());
+      class_2680 current = this.mc.field_1687.method_8320(world);
+      SchematicBuilder.Tally counts = running.tally;
+      SchematicBuilder.Standing standing = this.standing(current, entry.state(), running.stock);
+      switch (standing) {
+         case DONE -> counts.done++;
+         case WRONG_STATE -> counts.wrongState++;
+         case OCCUPIED -> counts.occupied++;
+         case NO_ITEM -> counts.noItem++;
+         case NO_SLOT -> counts.noSlot++;
+         case MISSING_ITEM -> counts.missingItem++;
+         case LEFT -> {
+            running.remaining.add(entry);
+            if (Schematic.needsMore(current, entry.state())) {
+               running.stacking++;
             }
          }
       }
 
-      counts.remaining = this.remaining.size();
+      if (standing == SchematicBuilder.Standing.MISSING_ITEM || standing == SchematicBuilder.Standing.LEFT) {
+         class_1792 item = entry.state().method_26204().method_8389();
+         if (!running.stock.inHotbar().contains(item) && !running.stock.inBackpack().contains(item)) {
+            running.missing.merge(item, 1, Integer::sum);
+         }
+      } else if ((standing == SchematicBuilder.Standing.WRONG_STATE || standing == SchematicBuilder.Standing.OCCUPIED)
+         && running.wrong.size() < WRONG_SHOWN
+         && eyes.method_1025(class_243.method_24953(world)) <= WRONG_RANGE * WRONG_RANGE) {
+         running.wrong.add(world);
+      }
+   }
+
+   private void finishCount(SchematicBuilder.Count finished) {
+      SchematicBuilder.Tally counts = finished.tally;
+      counts.remaining = finished.remaining.size();
+      this.remaining = finished.remaining;
+      this.wrongBlocks = finished.wrong;
       this.tally = counts;
-      this.sortWork(eyes);
-      this.reportMissing(missing);
+      this.reportMissing(finished.missing);
+      this.reportProgress();
       this.lastScan = String.format(
          "%d done, %d wrong-state, %d blocked, %d no-item, %d no-hotbar-slot, %d left (%d needing another click on what is there), %d in reach, %d more in reach but out of view",
          counts.done,
@@ -1088,10 +1176,19 @@ public class SchematicBuilder extends CrystalModule {
          counts.noItem,
          counts.noSlot,
          this.remaining.size(),
-         this.stackOnto.size(),
+         finished.stacking,
          this.pending.size(),
          this.outOfView.size()
       );
+   }
+
+   private void reportProgress() {
+      int quarter = this.tally.percent() / 25;
+      if (this.reportedQuarter >= 0 && quarter > this.reportedQuarter && quarter < 4 && (Boolean)this.chatProgress.get()) {
+         this.info("%d%% built, %d blocks left.", new Object[]{this.tally.percent(), this.tally.unfinished()});
+      }
+
+      this.reportedQuarter = quarter;
    }
 
    private static boolean cellInView(class_2338 pos) {
@@ -1385,24 +1482,23 @@ public class SchematicBuilder extends CrystalModule {
       }
    }
 
-   private List<Schematic.Entry> targetsAt(class_2338 clicked, class_2338 beyond) {
-      if (this.byWorld == null || this.byWorldFor != this.building || !this.anchor.equals(this.byWorldAt)) {
-         this.byWorld = new HashMap<>();
-         this.byWorldFor = this.building;
-         this.byWorldAt = this.anchor;
+   private void indexByPosition() {
+      this.byWorld.clear();
+      this.count = null;
 
-         for (Schematic.Entry entry : this.building.entries()) {
-            if (!Schematic.isSecondHalf(entry.state())) {
-               this.byWorld.put(this.anchor.method_10081(entry.offset()), entry);
-            }
+      for (Schematic.Entry entry : this.building.entries()) {
+         if (!Schematic.isSecondHalf(entry.state())) {
+            this.byWorld.put(this.anchor.method_10081(entry.offset()).method_10063(), entry);
          }
       }
+   }
 
+   private List<Schematic.Entry> targetsAt(class_2338 clicked, class_2338 beyond) {
       List<Schematic.Entry> found = new ArrayList<>(2);
       // The block beyond the face first: that is where a normal click puts the block. The clicked block itself only
       // counts for blocks that are clicked onto (slabs, candles, snow layers stacking up).
       for (class_2338 pos : new class_2338[]{beyond, clicked}) {
-         Schematic.Entry entry = this.byWorld.get(pos);
+         Schematic.Entry entry = this.byWorld.get(pos.method_10063());
          if (entry != null) {
             found.add(entry);
          }
@@ -1879,6 +1975,12 @@ public class SchematicBuilder extends CrystalModule {
                );
          }
 
+         if ((Boolean)this.renderWrong.get()) {
+            for (class_2338 wrong : this.wrongBlocks) {
+               event.renderer.box(wrong, (Color)this.wrongSideColor.get(), (Color)this.wrongLineColor.get(), ShapeMode.Both, 0);
+            }
+         }
+
          if ((Boolean)this.renderNext.get()) {
             int shown = Math.min((Integer)this.renderCount.get(), this.pending.size() - this.pendingIndex);
 
@@ -1896,7 +1998,7 @@ public class SchematicBuilder extends CrystalModule {
       } else if (this.loaded == null) {
          return null;
       } else {
-         String info = String.format("%d unfinished, %d placed", this.tally.unfinished(), this.placedThisSession);
+         String info = String.format("%d%%, %d left, %d placed", this.tally.percent(), this.tally.unfinished(), this.placedThisSession);
          return this.outOfView.isEmpty() ? info : info + String.format(", %d out of view", this.outOfView.size());
       }
    }
@@ -2049,6 +2151,34 @@ public class SchematicBuilder extends CrystalModule {
       Manual;
    }
 
+   // Where one block of the schematic stands.
+   private static enum Standing {
+      DONE,
+      WRONG_STATE,
+      OCCUPIED,
+      NO_ITEM,
+      NO_SLOT,
+      MISSING_ITEM,
+      LEFT;
+   }
+
+   private record Stock(Set<class_1792> inHotbar, Set<class_1792> inBackpack, boolean hotbarRoom) {
+   }
+
+   private static final class Count {
+      final SchematicBuilder.Stock stock;
+      final SchematicBuilder.Tally tally = new SchematicBuilder.Tally();
+      final Map<class_1792, Integer> missing = new HashMap<>();
+      final List<Schematic.Entry> remaining = new ArrayList<>();
+      final List<class_2338> wrong = new ArrayList<>();
+      int stacking;
+      int next;
+
+      Count(SchematicBuilder.Stock stock) {
+         this.stock = stock;
+      }
+   }
+
    private static enum Outcome {
       SENT,
       WAIT,
@@ -2073,6 +2203,12 @@ public class SchematicBuilder extends CrystalModule {
 
       public boolean complete() {
          return this.unfinished() == 0;
+      }
+
+      // Never 100 while something is unfinished.
+      public int percent() {
+         int total = this.done + this.wrongState + this.unfinished();
+         return total == 0 ? 100 : (int)(100L * this.done / total);
       }
 
       public String leftOutSummary() {

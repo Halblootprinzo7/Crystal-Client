@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,8 @@ import net.minecraft.class_2246;
 import net.minecraft.class_2248;
 import net.minecraft.class_2338;
 import net.minecraft.class_2382;
+import net.minecraft.class_2415;
+import net.minecraft.class_2470;
 import net.minecraft.class_2487;
 import net.minecraft.class_2499;
 import net.minecraft.class_2505;
@@ -90,35 +93,64 @@ public final class Schematic {
       return this.warnings;
    }
 
-   public Schematic withRegionOverrides(Map<String, Schematic.RegionOverride> overrides) {
-      if (overrides != null && !overrides.isEmpty()) {
-         List<Schematic.Region> moved = new ArrayList<>(this.regions.size());
+   // The schematic as Litematica puts it into the world: every region moved, mirrored and turned the way its placement
+   // says. The rules are Litematica's own (PositionUtils.getTransformedPlacementPosition and
+   // SchematicPlacingUtils.placeBlocksWithinChunk): the whole placement's mirror and rotation first, then the region's.
+   public Schematic placed(Schematic.Turn main, Map<String, Schematic.RegionOverride> overrides) {
+      List<Schematic.Region> moved = new ArrayList<>(this.regions.size());
+      boolean changed = false;
 
-         for (Schematic.Region region : this.regions) {
-            Schematic.RegionOverride override = overrides.get(region.name());
-            if (override == null) {
+      for (Schematic.Region region : this.regions) {
+         Schematic.RegionOverride override = overrides == null ? null : overrides.get(region.name());
+         if (override != null && !override.enabled()) {
+            changed = true;
+         } else {
+            class_2338 position = override == null ? region.position() : override.position();
+            Schematic.Turn own = override == null ? Schematic.Turn.NONE : override.turn();
+            if (main.isNone() && own.isNone() && position.equals(region.position())) {
                moved.add(region);
-            } else if (override.enabled()) {
-               class_2338 shift = override.position().method_10059(region.position());
-               if (shift.equals(class_2338.field_10980)) {
-                  moved.add(region);
-               } else {
-                  List<Schematic.Entry> shifted = new ArrayList<>(region.entries().size());
-
-                  for (Schematic.Entry entry : region.entries()) {
-                     shifted.add(new Schematic.Entry(entry.offset().method_10081(shift), entry.state()));
-                  }
-
-                  class_3341 box = region.box() == null ? null : region.box().method_19311(shift.method_10263(), shift.method_10264(), shift.method_10260());
-                  moved.add(new Schematic.Region(region.name(), override.position(), box, shifted));
-               }
+            } else {
+               changed = true;
+               moved.add(place(region, position, main, own));
             }
          }
-
-         return new Schematic(this.name, this.author, moved, this.warnings);
-      } else {
-         return this;
       }
+
+      return changed ? new Schematic(this.name, this.author, moved, this.warnings) : this;
+   }
+
+   private static Schematic.Region place(Schematic.Region region, class_2338 position, Schematic.Turn main, Schematic.Turn own) {
+      class_2338 origin = main.apply(position);
+      class_2470 rotation = main.rotation().method_10501(own.rotation());
+      // A region's mirror is given along the axes of the unturned schematic: a quarter turn of the whole swaps them.
+      class_2415 ownMirror = main.isQuarter() ? swapAxes(own.mirror()) : own.mirror();
+      Map<class_2680, class_2680> states = new IdentityHashMap<>();
+      List<Schematic.Entry> entries = new ArrayList<>(region.entries().size());
+
+      for (Schematic.Entry entry : region.entries()) {
+         class_2338 within = own.apply(main.apply(entry.offset().method_10059(region.position())));
+         class_2680 state = states.computeIfAbsent(
+            entry.state(), s -> s.method_26185(main.mirror()).method_26185(ownMirror).method_26186(rotation)
+         );
+         entries.add(new Schematic.Entry(origin.method_10081(within), state));
+      }
+
+      class_3341 box = region.box();
+      if (box != null) {
+         class_2338 low = new class_2338(box.method_35415(), box.method_35416(), box.method_35417()).method_10059(region.position());
+         class_2338 high = new class_2338(box.method_35418(), box.method_35419(), box.method_35420()).method_10059(region.position());
+         box = class_3341.method_34390(origin.method_10081(own.apply(main.apply(low))), origin.method_10081(own.apply(main.apply(high))));
+      }
+
+      return new Schematic.Region(region.name(), origin, box, entries);
+   }
+
+   private static class_2415 swapAxes(class_2415 mirror) {
+      return switch (mirror) {
+         case field_11302 -> mirror;
+         case field_11300 -> class_2415.field_11301;
+         case field_11301 -> class_2415.field_11300;
+      };
    }
 
    public static Schematic load(Path file) throws Exception {
@@ -495,7 +527,32 @@ public final class Schematic {
    public record Region(String name, class_2338 position, class_3341 box, List<Schematic.Entry> entries) {
    }
 
-   public record RegionOverride(class_2338 position, boolean enabled) {
+   public record RegionOverride(class_2338 position, boolean enabled, Schematic.Turn turn) {
+   }
+
+   // A mirror and then a rotation around the origin, the order Litematica and vanilla's structures use.
+   public record Turn(class_2415 mirror, class_2470 rotation) {
+      public static final Schematic.Turn NONE = new Schematic.Turn(class_2415.field_11302, class_2470.field_11467);
+
+      public boolean isNone() {
+         return this.mirror == class_2415.field_11302 && this.rotation == class_2470.field_11467;
+      }
+
+      boolean isQuarter() {
+         return this.rotation == class_2470.field_11463 || this.rotation == class_2470.field_11465;
+      }
+
+      class_2338 apply(class_2338 pos) {
+         int x = this.mirror == class_2415.field_11301 ? -pos.method_10263() : pos.method_10263();
+         int y = pos.method_10264();
+         int z = this.mirror == class_2415.field_11300 ? -pos.method_10260() : pos.method_10260();
+         return switch (this.rotation) {
+            case field_11467 -> new class_2338(x, y, z);
+            case field_11463 -> new class_2338(-z, y, x);
+            case field_11465 -> new class_2338(z, y, -x);
+            case field_11464 -> new class_2338(-x, y, -z);
+         };
+      }
    }
 
    private static final class Stacked {
