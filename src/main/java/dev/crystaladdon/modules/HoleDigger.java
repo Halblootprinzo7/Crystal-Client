@@ -324,7 +324,8 @@ public class HoleDigger extends CrystalModule {
    private List<class_2338> path;
    private int pathTicks;
    private int searchAgainAt;
-   private int emptyPaths;
+   // Spots walked to since the last block that turned out not to have one in sight after all.
+   private final Set<class_2338> triedSpots = new HashSet<>();
    private int retriedAt;
    private boolean outOfView;
    private String pauseReason;
@@ -543,7 +544,7 @@ public class HoleDigger extends CrystalModule {
       this.stallTicks = 0;
       this.path = null;
       this.searchAgainAt = 0;
-      this.emptyPaths = 0;
+      this.triedSpots.clear();
       this.retriedAt = 0;
       this.outOfView = false;
       this.digging = true;
@@ -618,7 +619,7 @@ public class HoleDigger extends CrystalModule {
       if (this.target != null) {
          this.stallTicks = 0;
          this.stallReason = null;
-         this.emptyPaths = 0;
+         this.triedSpots.clear();
          this.path = null;
          this.work();
       } else if (!this.clearTop && this.airTicks == 0 && this.layer == this.area.maxY() && this.path == null) {
@@ -1035,7 +1036,9 @@ public class HoleDigger extends CrystalModule {
       List<class_2338> nearest = this.nearestLeft();
       List<class_2338> goals = nearest.subList(0, Math.min(GOALS_PER_SEARCH, nearest.size()));
       int[] rays = new int[]{RAYS_PER_SEARCH};
-      this.path = WalkPath.find(feet, this.maxDrop.get(), spot -> this.hitsAny(spot, goals, rays));
+      // Where you stand was looked at already, from where your eyes really are.
+      this.triedSpots.add(feet);
+      this.path = WalkPath.find(feet, this.maxDrop.get(), spot -> !this.triedSpots.contains(spot) && this.hitsAny(spot, goals, rays));
       this.pathTicks = 0;
       this.searchAgainAt = this.ticks + 20;
       if (this.path == null) {
@@ -1045,8 +1048,10 @@ public class HoleDigger extends CrystalModule {
                this.giveUp(pos);
             }
 
+            this.triedSpots.clear();
             this.rescan = true;
          } else {
+            this.triedSpots.clear();
             this.searchAgainAt = this.ticks + 100;
             this.stallTicks = 1000;
             this.stall("no safe way leads to the next block from here, walk closer yourself");
@@ -1103,14 +1108,10 @@ public class HoleDigger extends CrystalModule {
 
       this.pathTicks++;
       if (this.path.isEmpty()) {
-         if (this.pathTicks > 20) {
-            // On the spot and still nothing to hit: search again, and give up on the nearest one if that keeps on.
+         if (this.pathTicks > 5) {
+            // On the spot and still nothing to hit: on to the next one.
             this.path = null;
-            if (++this.emptyPaths >= 3) {
-               this.emptyPaths = 0;
-               this.giveUp(this.nearestLeft().get(0));
-               this.rescan = true;
-            }
+            this.searchAgainAt = this.ticks;
          }
       } else if (this.pathTicks > 40) {
          // Pushed off the way, or something stands in it by now.
